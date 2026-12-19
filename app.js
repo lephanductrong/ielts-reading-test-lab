@@ -924,7 +924,7 @@
 
     const recentRows = state.history.slice(0, 10).map((att) => `
       <tr>
-        <td><span class="tester-chip">👤 ${escapeHtml(att.testerName || 'Ẩn danh')}</span></td>
+        <td><button type="button" class="tester-chip" data-view-tester="${escapeHtml(att.testerName || 'Ẩn danh')}" title="Xem thống kê chi tiết của ${escapeHtml(att.testerName || 'Ẩn danh')}">👤 ${escapeHtml(att.testerName || 'Ẩn danh')}</button></td>
         <td><strong>${escapeHtml(att.testTitle)}</strong></td>
         <td><span class="badge badge-neutral">${att.sectionNum ? 'Passage ' + att.sectionNum : 'Full Test'}</span></td>
         <td><strong>${att.rawScore}/${att.totalQuestions}</strong> (${att.accuracy}%)</td>
@@ -1055,6 +1055,48 @@
         }
       });
     });
+
+    main.querySelectorAll('[data-view-tester]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openTesterProfile(btn.dataset.viewTester);
+      });
+    });
+  }
+
+  function openTesterProfile(testerName) {
+    state.analyticsTesterFilter = testerName || 'all';
+    state.analyticsFilter = 'all';
+    updateTesterUrlParam(state.analyticsTesterFilter);
+    switchView('analytics');
+  }
+
+  function updateTesterUrlParam(testerName) {
+    if (typeof window === 'undefined' || !window.history || !window.location) return;
+    try {
+      const url = new URL(window.location.href);
+      if (testerName && testerName !== 'all') url.searchParams.set('tester', testerName);
+      else url.searchParams.delete('tester');
+      window.history.replaceState({}, '', url.toString());
+    } catch (_) {}
+  }
+
+  function copyTesterShareLink(testerName) {
+    try {
+      const url = new URL(window.location.href);
+      if (testerName && testerName !== 'all') url.searchParams.set('tester', testerName);
+      else url.searchParams.delete('tester');
+      const link = url.toString();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(link).then(
+          () => showToast('Đã sao chép link kết quả công khai!', 'success'),
+          () => showToast('Link: ' + link, 'neutral')
+        );
+      } else {
+        showToast('Link: ' + link, 'neutral');
+      }
+    } catch (_) {
+      showToast('Không thể tạo link chia sẻ.', 'warning');
+    }
   }
 
   // =========================================================
@@ -1792,7 +1834,7 @@
           </div>
           <div class="score-hero-actions">
             <button class="btn" id="btn-retake-test" type="button" style="background:#fff;color:#1e3a8a;border:none;">Làm lại đề này</button>
-            <button class="btn" id="btn-res-analytics" type="button" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.35);">Xem thống kê tổng</button>
+            <button class="btn" id="btn-res-analytics" type="button" style="background:rgba(255,255,255,0.16);color:#fff;border-color:rgba(255,255,255,0.35);">Thống kê của ${escapeHtml(res.testerName || 'bạn')}</button>
           </div>
         </div>
 
@@ -1880,7 +1922,9 @@
       );
       setTimeout(() => document.getElementById('modal-edit-name-input')?.focus(), 40);
     });
-    document.getElementById('btn-res-analytics')?.addEventListener('click', () => switchView('analytics'));
+    document.getElementById('btn-res-analytics')?.addEventListener('click', () => {
+      openTesterProfile(res.testerName || 'Ẩn danh');
+    });
     main.querySelectorAll('[data-res-filter]').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.resultsFilter = btn.dataset.resFilter;
@@ -1976,6 +2020,33 @@
       .sort((a, b) => b.bestBand - a.bestBand || b.acc - a.acc);
 
     const hasData = stats.attemptsCount > 0;
+    const isViewingSingleTester = state.analyticsTesterFilter && state.analyticsTesterFilter !== 'all';
+
+    // Filtered attempt history list (for viewing individual tester's full results)
+    const filteredHistory = (state.history || []).filter((att) => {
+      const okTest = !state.analyticsFilter || state.analyticsFilter === 'all' || att.testId === state.analyticsFilter;
+      const attName = String(att.testerName || 'Ẩn danh').trim() || 'Ẩn danh';
+      const okTester = !isViewingSingleTester || attName === state.analyticsTesterFilter;
+      return okTest && okTester;
+    });
+
+    const profileBannerHtml = isViewingSingleTester ? `
+      <div class="tester-profile-banner">
+        <div>
+          <h2>👤 Hồ sơ thống kê: ${escapeHtml(state.analyticsTesterFilter)}</h2>
+          <p>
+            ${stats.attemptsCount} lượt thi • Band cao nhất: <strong>${stats.bestBand.toFixed(1)}</strong>
+            • Band TB: <strong>${stats.avgBand.toFixed(1)}</strong>
+            • Tỉ lệ đúng: <strong>${stats.overallAccuracy}%</strong>
+            ${state.serverAvailable ? ' • Công khai trên server' : ' • Lưu trên trình duyệt này'}
+          </p>
+        </div>
+        <div class="tester-profile-actions">
+          <button class="btn btn-sm btn-white" id="btn-copy-tester-link" type="button">🔗 Sao chép link hồ sơ</button>
+          <button class="btn btn-sm" id="btn-show-all-testers" type="button">← Tất cả người test</button>
+        </div>
+      </div>
+    ` : '';
 
     // Recommendation cards (user's top weak types, or general priority types if no data yet)
     const recList = hasData
@@ -2028,8 +2099,12 @@
       <div class="container">
         <div class="page-header">
           <div>
-            <h1>Thống kê dạng bài thường sai & Kĩ năng cần lưu ý</h1>
-            <p>Tổng hợp từ lịch sử làm bài để xác định chính xác dạng câu hỏi kéo tụt Band và cách khắc phục.</p>
+            <h1>${isViewingSingleTester ? `Thống kê chi tiết — ${escapeHtml(state.analyticsTesterFilter)}` : 'Bảng kết quả công khai & Phân tích kĩ năng'}</h1>
+            <p>
+              ${state.serverAvailable
+                ? 'Kết quả thi được công khai theo tên người test (lưu chung trên server). Bấm vào tên để xem thống kê chi tiết từng người.'
+                : 'Bấm vào tên từng người test để xem thống kê chi tiết, lịch sử bài thi và dạng câu hỏi thường sai.'}
+            </p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <select id="analytics-tester-select" class="q-select" aria-label="Lọc theo người test">${testerFilterOptions}</select>
@@ -2037,6 +2112,8 @@
             ${state.history.length ? `<button class="btn btn-sm btn-ghost" id="btn-clear-history" type="button" style="color:var(--danger);">Xóa lịch sử</button>` : ''}
           </div>
         </div>
+
+        ${profileBannerHtml}
 
         ${hasData ? `
           <div class="kpi-grid">
@@ -2089,7 +2166,10 @@
           </div>
 
           <div class="card card-pad" style="margin-bottom:22px;">
-            <div class="section-title"><span>Bảng điểm theo người test (${leaderboard.length} người)</span></div>
+            <div class="section-title">
+              <span>Bảng điểm công khai theo người test (${leaderboard.length} người)</span>
+              <span class="badge ${state.serverAvailable ? 'badge-success' : 'badge-neutral'}">${state.serverAvailable ? '● Public trên server' : '● Local trình duyệt'}</span>
+            </div>
             <div class="table-wrap">
               <table class="data-table">
                 <thead>
@@ -2101,18 +2181,56 @@
                     <th>Band TB</th>
                     <th>Tỉ lệ đúng</th>
                     <th>Lần gần nhất</th>
+                    <th></th>
                   </tr>
                 </thead>
                 <tbody>
                   ${leaderboard.map((row, idx) => `
                     <tr>
                       <td><strong>#${idx + 1}</strong></td>
-                      <td><span class="tester-chip">👤 ${escapeHtml(row.name)}</span></td>
+                      <td><button type="button" class="tester-chip" data-view-tester="${escapeHtml(row.name)}">👤 ${escapeHtml(row.name)}</button></td>
                       <td>${row.attempts}</td>
                       <td><span class="badge ${row.bestBand >= 7 ? 'badge-success' : row.bestBand >= 5.5 ? 'badge-primary' : 'badge-warning'}">Band ${row.bestBand.toFixed(1)}</span></td>
                       <td><strong>${row.avgBand}</strong></td>
                       <td>${row.totalCorrect}/${row.totalQ} (${row.acc}%)</td>
                       <td style="color:var(--text-muted);font-size:12.5px;">${formatDate(row.lastAt)}</td>
+                      <td><button type="button" class="btn btn-sm ${state.analyticsTesterFilter === row.name ? 'btn-primary' : ''}" data-view-tester="${escapeHtml(row.name)}">Xem thống kê</button></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card card-pad" style="margin-bottom:22px;">
+            <div class="section-title">
+              <span>${isViewingSingleTester ? `Lịch sử các lượt thi của ${escapeHtml(state.analyticsTesterFilter)}` : 'Tất cả lượt thi đã lưu'} (${filteredHistory.length})</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Người test</th>
+                    <th>Đề thi</th>
+                    <th>Chế độ</th>
+                    <th>Điểm số</th>
+                    <th>Band</th>
+                    <th>Thời gian</th>
+                    <th>Ngày nộp</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredHistory.map((att) => `
+                    <tr>
+                      <td><button type="button" class="tester-chip" data-view-tester="${escapeHtml(att.testerName || 'Ẩn danh')}">👤 ${escapeHtml(att.testerName || 'Ẩn danh')}</button></td>
+                      <td><strong>${escapeHtml(att.testTitle)}</strong></td>
+                      <td><span class="badge badge-neutral">${att.sectionNum ? 'Passage ' + att.sectionNum : 'Full Test'}</span></td>
+                      <td><strong>${att.rawScore}/${att.totalQuestions}</strong> (${att.accuracy}%)</td>
+                      <td><span class="badge ${att.band >= 7 ? 'badge-success' : att.band >= 5.5 ? 'badge-primary' : 'badge-warning'}">Band ${att.band.toFixed(1)}</span></td>
+                      <td>${formatTime(att.elapsedSeconds)}</td>
+                      <td style="color:var(--text-muted);font-size:12.5px;">${formatDate(att.submittedAt)}</td>
+                      <td><button class="btn btn-sm" data-open-result="${escapeHtml(att.id)}" type="button">Xem bài làm</button></td>
                     </tr>
                   `).join('')}
                 </tbody>
@@ -2160,11 +2278,38 @@
 
     document.getElementById('analytics-tester-select')?.addEventListener('change', (e) => {
       state.analyticsTesterFilter = e.target.value;
+      updateTesterUrlParam(state.analyticsTesterFilter);
       render();
     });
     document.getElementById('analytics-filter-select')?.addEventListener('change', (e) => {
       state.analyticsFilter = e.target.value;
       render();
+    });
+    document.getElementById('btn-show-all-testers')?.addEventListener('click', () => {
+      state.analyticsTesterFilter = 'all';
+      updateTesterUrlParam('all');
+      render();
+    });
+    document.getElementById('btn-copy-tester-link')?.addEventListener('click', () => {
+      copyTesterShareLink(state.analyticsTesterFilter);
+    });
+    main.querySelectorAll('[data-view-tester]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.analyticsTesterFilter = btn.dataset.viewTester || 'all';
+        updateTesterUrlParam(state.analyticsTesterFilter);
+        render();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+    });
+    main.querySelectorAll('[data-open-result]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const att = state.history.find((h) => h.id === btn.dataset.openResult);
+        if (att) {
+          state.currentResult = att;
+          state.resultsFilter = 'all';
+          switchView('results');
+        }
+      });
     });
     document.getElementById('btn-ana-start')?.addEventListener('click', () => beginTest('test-1', null));
     document.getElementById('btn-clear-history')?.addEventListener('click', () => {
@@ -2418,6 +2563,17 @@
     document.getElementById('modal-overlay')?.addEventListener('click', (e) => {
       if (e.target.id === 'modal-overlay') closeModal();
     });
+
+    // Open public tester profile directly if ?tester=<name> is in URL
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const qTester = params.get('tester');
+      if (qTester && qTester.trim()) {
+        state.analyticsTesterFilter = qTester.trim();
+        state.view = 'analytics';
+        updateNavHighlight();
+      }
+    } catch (_) {}
 
     render();
     syncScoresFromServer();

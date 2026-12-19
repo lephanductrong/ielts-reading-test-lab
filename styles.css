@@ -597,6 +597,59 @@ a {
   color: var(--primary-text);
   font-size: 12px;
   font-weight: 700;
+  border: 1px solid transparent;
+}
+button.tester-chip {
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+}
+button.tester-chip:hover {
+  border-color: var(--primary);
+  transform: translateY(-1px);
+}
+
+.tester-profile-banner {
+  background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 60%, #0f766e 100%);
+  color: #fff;
+  border-radius: var(--radius-md);
+  padding: 18px 22px;
+  margin-bottom: 18px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  box-shadow: var(--shadow-md);
+}
+.tester-profile-banner h2 {
+  margin: 0 0 3px;
+  font-size: 20px;
+}
+.tester-profile-banner p {
+  margin: 0;
+  font-size: 13px;
+  opacity: 0.9;
+}
+.tester-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tester-profile-actions .btn {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+}
+.tester-profile-actions .btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.tester-profile-actions .btn-white {
+  background: #fff;
+  color: #1e3a8a;
+  border-color: transparent;
+}
+.tester-profile-actions .btn-white:hover {
+  background: #f1f5f9;
 }
 
 .tests-grid {
