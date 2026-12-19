@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="vi" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IELTS Reading Test Lab — Luyện tập, Chấm điểm & Phân tích Kĩ năng</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Top Navigation Bar -->
+    <header class="topbar" id="topbar">
+      <div class="topbar-left">
+        <button class="brand" id="nav-home-brand" type="button" title="Về trang chủ">
+          <span class="brand-badge">IELTS</span>
+          <span class="brand-text">
+            <strong>Reading Test Lab</strong>
+            <small>Academic • Actual Tests 2021</small>
+          </span>
+        </button>
+      </div>
+
+      <nav class="topbar-nav" aria-label="Điều hướng chính">
+        <button class="nav-btn active" data-view="home" type="button">
+          <span class="nav-icon">⌂</span>
+          <span>Đề thi</span>
+        </button>
+        <button class="nav-btn" data-view="runner" id="nav-runner-btn" type="button">
+          <span class="nav-icon">✎</span>
+          <span>Làm bài</span>
+        </button>
+        <button class="nav-btn" data-view="results" id="nav-results-btn" type="button">
+          <span class="nav-icon">✓</span>
+          <span>Kết quả</span>
+        </button>
+        <button class="nav-btn" data-view="analytics" type="button">
+          <span class="nav-icon">▤</span>
+          <span>Phân tích & Kĩ năng</span>
+        </button>
+        <button class="nav-btn" data-view="manage" type="button">
+          <span class="nav-icon">⊕</span>
+          <span>Quản lý đề</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <div class="runner-timer-pill hidden" id="header-timer-pill" title="Thời gian còn lại">
+          <span class="timer-dot"></span>
+          <span id="header-timer-text">60:00</span>
+          <button id="header-pause-btn" class="icon-mini-btn" type="button" title="Tạm dừng / Tiếp tục">⏸</button>
+        </div>
+        <button id="theme-toggle-btn" class="theme-btn" type="button" title="Đổi giao diện sáng / tối" aria-label="Đổi giao diện sáng / tối">
+          🌙
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Dynamic View Container -->
+    <main class="main-content" id="main-content">
+      <!-- Views rendered by app.js -->
+    </main>
+
+    <!-- Modal Overlay -->
+    <div class="modal-overlay hidden" id="modal-overlay" role="dialog" aria-modal="true">
+      <div class="modal-card" id="modal-card">
+        <div class="modal-header">
+          <h3 id="modal-title">Xác nhận</h3>
+          <button class="modal-close" id="modal-close-btn" type="button" aria-label="Đóng">×</button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+        <div class="modal-footer" id="modal-footer"></div>
+      </div>
+    </div>
+
+    <!-- Toast Notification -->
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+  </div>
+
+  <!-- Data Scripts (loaded offline with zero dependencies) -->
+  <script src="data/question-types.js"></script>
+  <script src="data/test1.js"></script>
+  <script src="data/test2.js"></script>
+  <script src="data/test3.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
