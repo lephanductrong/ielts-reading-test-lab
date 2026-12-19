@@ -13,6 +13,13 @@
     testerName: 'ielts_reading_tester_name_v1'
   };
 
+  // Public Supabase scoreboard config (publishable key only — RLS enforced)
+  const SUPABASE_CONFIG = {
+    url: 'https://jhbeemhklnwnwshnhuyz.supabase.co',
+    publishableKey: 'sb_publishable_G0-i6tEaQnNDziKTwk22Vw_osL8zMTf',
+    table: 'test_attempts'
+  };
+
   // Official IELTS Academic Reading Band Score Conversion (raw / 40)
   const BAND_TABLE = [
     { min: 39, max: 40, band: 9.0 },
@@ -357,6 +364,7 @@
     passageFontSize: Number(localStorage.getItem(STORAGE_KEYS.fontSize)) || 15.5,
     testerName: localStorage.getItem(STORAGE_KEYS.testerName) || '',
     serverAvailable: false,
+    syncMode: 'local', // 'supabase' | 'server' | 'local'
     history: loadJSON(STORAGE_KEYS.history, []),
     customTests: loadJSON(STORAGE_KEYS.customTests, []),
     draft: loadJSON(STORAGE_KEYS.draft, null),
@@ -385,6 +393,56 @@
     return Array.from(names).sort((a, b) => a.localeCompare(b, 'vi'));
   }
 
+  function supabaseHeaders(extra) {
+    return Object.assign({
+      'apikey': SUPABASE_CONFIG.publishableKey,
+      'Authorization': 'Bearer ' + SUPABASE_CONFIG.publishableKey,
+      'Content-Type': 'application/json'
+    }, extra || {});
+  }
+
+  function toSupabaseRow(record) {
+    return {
+      id: String(record.id),
+      tester_name: String(record.testerName || 'Ẩn danh').trim().slice(0, 80) || 'Ẩn danh',
+      test_id: String(record.testId),
+      test_title: String(record.testTitle || record.testId).slice(0, 200),
+      mode: record.mode === 'section' ? 'section' : 'full',
+      section_num: record.sectionNum ? Number(record.sectionNum) : null,
+      raw_score: Number(record.rawScore) || 0,
+      wrong_count: Number(record.wrongCount) || 0,
+      skipped_count: Number(record.skippedCount) || 0,
+      total_questions: Number(record.totalQuestions) || 1,
+      accuracy: Number(record.accuracy) || 0,
+      band: Number(record.band) || 0,
+      elapsed_seconds: Number(record.elapsedSeconds) || 0,
+      submitted_at: record.submittedAt || new Date().toISOString(),
+      section_stats: Array.isArray(record.sectionStats) ? record.sectionStats : [],
+      items: Array.isArray(record.items) ? record.items : []
+    };
+  }
+
+  function fromSupabaseRow(row) {
+    return {
+      id: row.id,
+      testerName: row.tester_name || 'Ẩn danh',
+      testId: row.test_id,
+      testTitle: row.test_title,
+      mode: row.mode || (row.section_num ? 'section' : 'full'),
+      sectionNum: row.section_num || null,
+      rawScore: Number(row.raw_score) || 0,
+      wrongCount: Number(row.wrong_count) || 0,
+      skippedCount: Number(row.skipped_count) || 0,
+      totalQuestions: Number(row.total_questions) || 40,
+      accuracy: Number(row.accuracy) || 0,
+      band: Number(row.band) || 0,
+      elapsedSeconds: Number(row.elapsed_seconds) || 0,
+      submittedAt: row.submitted_at,
+      sectionStats: Array.isArray(row.section_stats) ? row.section_stats : [],
+      items: Array.isArray(row.items) ? row.items : []
+    };
+  }
+
   function isServerScoreApiDisabled() {
     return (
       typeof fetch !== 'function' ||
@@ -394,6 +452,35 @@
   }
 
   async function syncScoresFromServer() {
+    if (typeof fetch !== 'function') return;
+
+    // 1. Primary: public Supabase cloud scoreboard (works on GitHub Pages & localhost)
+    try {
+      const url = `${SUPABASE_CONFIG.url}/rest/v1/${SUPABASE_CONFIG.table}?select=*&order=submitted_at.desc&limit=500`;
+      const res = await fetch(url, {
+        headers: supabaseHeaders(),
+        cache: 'no-store'
+      });
+      if (res.ok) {
+        const rows = await res.json();
+        if (Array.isArray(rows)) {
+          const remoteScores = rows.map(fromSupabaseRow);
+          state.serverAvailable = true;
+          state.syncMode = 'supabase';
+          const byId = new Map();
+          for (const item of state.history || []) byId.set(item.id, item);
+          for (const item of remoteScores) byId.set(item.id, item);
+          state.history = Array.from(byId.values()).sort(
+            (a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0)
+          );
+          saveJSON(STORAGE_KEYS.history, state.history);
+          if (state.view === 'home' || state.view === 'analytics') render();
+          return;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Fallback: local Node.js /api/scores server (port 6868)
     if (isServerScoreApiDisabled()) return;
     try {
       const res = await fetch('/api/scores', { cache: 'no-store' });
@@ -401,36 +488,58 @@
       const serverScores = await res.json();
       if (!Array.isArray(serverScores)) return;
       state.serverAvailable = true;
+      state.syncMode = 'server';
 
-      // Merge server & local histories by id (server wins on conflict)
       const byId = new Map();
       for (const item of state.history || []) byId.set(item.id, item);
       for (const item of serverScores) byId.set(item.id, item);
-      const merged = Array.from(byId.values()).sort(
+      state.history = Array.from(byId.values()).sort(
         (a, b) => new Date(b.submittedAt || 0) - new Date(a.submittedAt || 0)
       );
-      state.history = merged;
       saveJSON(STORAGE_KEYS.history, state.history);
       if (state.view === 'home' || state.view === 'analytics') render();
     } catch (_) {
       state.serverAvailable = false;
+      state.syncMode = 'local';
     }
   }
 
   async function saveScoreToServer(record) {
-    if (isServerScoreApiDisabled()) return false;
+    if (typeof fetch !== 'function') return false;
+    let savedCloud = false;
+
+    // 1. Save to Supabase public scoreboard
     try {
-      const res = await fetch('/api/scores', {
+      const url = `${SUPABASE_CONFIG.url}/rest/v1/${SUPABASE_CONFIG.table}`;
+      const res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(record)
+        headers: supabaseHeaders({ 'Prefer': 'return=minimal' }),
+        body: JSON.stringify(toSupabaseRow(record))
       });
       if (res.ok) {
+        savedCloud = true;
         state.serverAvailable = true;
-        return true;
+        state.syncMode = 'supabase';
       }
     } catch (_) {}
-    return false;
+
+    // 2. Also backup to local /api/scores when running on localhost:6868
+    if (!isServerScoreApiDisabled()) {
+      try {
+        const res = await fetch('/api/scores', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(record)
+        });
+        if (res.ok && !savedCloud) {
+          state.serverAvailable = true;
+          state.syncMode = 'server';
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    return savedCloud;
   }
 
   async function updateScoreNameOnServer(id, testerName) {
@@ -811,7 +920,12 @@
     saveJSON(STORAGE_KEYS.history, state.history);
     saveScoreToServer(result).then((savedOnServer) => {
       if (savedOnServer) {
-        showToast(`Đã lưu điểm của "${result.testerName}" lên server (scores.json).`, 'success');
+        showToast(
+          state.syncMode === 'supabase'
+            ? `Đã lưu điểm public của "${result.testerName}" lên Supabase!`
+            : `Đã lưu điểm của "${result.testerName}" lên server (scores.json).`,
+          'success'
+        );
       }
     });
     state.currentResult = result;
@@ -943,9 +1057,11 @@
           <button class="btn btn-primary btn-sm" id="btn-save-tester-name" type="button">Lưu tên</button>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          ${state.serverAvailable
-            ? '<span class="badge badge-success">● Đã kết nối server — lưu vào scores.json</span>'
-            : '<span class="badge badge-neutral">● Lưu trên trình duyệt (localStorage)</span>'}
+          ${state.syncMode === 'supabase'
+            ? '<span class="badge badge-success">● Public Online (Supabase)</span>'
+            : state.syncMode === 'server'
+              ? '<span class="badge badge-success">● Đã kết nối server — lưu vào scores.json</span>'
+              : '<span class="badge badge-neutral">● Lưu trên trình duyệt (localStorage)</span>'}
         </div>
       </div>
     `;
@@ -1915,7 +2031,12 @@
               saveJSON(STORAGE_KEYS.history, state.history);
               updateScoreNameOnServer(res.id, newName);
               render();
-              showToast(`Đã cập nhật tên thành "${newName}".`, 'success');
+              showToast(
+                state.syncMode === 'supabase'
+                  ? `Đã đổi tên hiển thị local thành "${newName}" (bản ghi công khai trên Supabase không cho sửa để bảo mật).`
+                  : `Đã cập nhật tên thành "${newName}".`,
+                state.syncMode === 'supabase' ? 'warning' : 'success'
+              );
             }
           }
         ]
@@ -2038,7 +2159,7 @@
             ${stats.attemptsCount} lượt thi • Band cao nhất: <strong>${stats.bestBand.toFixed(1)}</strong>
             • Band TB: <strong>${stats.avgBand.toFixed(1)}</strong>
             • Tỉ lệ đúng: <strong>${stats.overallAccuracy}%</strong>
-            ${state.serverAvailable ? ' • Công khai trên server' : ' • Lưu trên trình duyệt này'}
+            ${state.syncMode === 'supabase' ? ' • Công khai trên Supabase' : state.serverAvailable ? ' • Công khai trên server' : ' • Lưu trên trình duyệt này'}
           </p>
         </div>
         <div class="tester-profile-actions">
@@ -2168,7 +2289,7 @@
           <div class="card card-pad" style="margin-bottom:22px;">
             <div class="section-title">
               <span>Bảng điểm công khai theo người test (${leaderboard.length} người)</span>
-              <span class="badge ${state.serverAvailable ? 'badge-success' : 'badge-neutral'}">${state.serverAvailable ? '● Public trên server' : '● Local trình duyệt'}</span>
+              <span class="badge ${state.serverAvailable ? 'badge-success' : 'badge-neutral'}">${state.syncMode === 'supabase' ? '● Public Online (Supabase)' : state.syncMode === 'server' ? '● Public trên server' : '● Local trình duyệt'}</span>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -2314,8 +2435,10 @@
     document.getElementById('btn-ana-start')?.addEventListener('click', () => beginTest('test-1', null));
     document.getElementById('btn-clear-history')?.addEventListener('click', () => {
       openModal(
-        'Xóa toàn bộ lịch sử?',
-        '<p>Hành động này sẽ xóa vĩnh viễn tất cả lượt làm bài và biểu đồ thống kê trên trình duyệt này.</p>',
+        'Xóa lịch sử trên trình duyệt?',
+        state.syncMode === 'supabase'
+          ? '<p>Thao tác này chỉ xóa bộ nhớ đệm trên trình duyệt này (các bản ghi public trên Supabase được bảo vệ không cho xóa từ bên ngoài).</p>'
+          : '<p>Hành động này sẽ xóa vĩnh viễn tất cả lượt làm bài và biểu đồ thống kê trên trình duyệt này.</p>',
         [
           { label: 'Hủy', className: 'btn-ghost' },
           {
