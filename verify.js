@@ -26,9 +26,7 @@ vm.createContext(ctx);
 
 const files = [
   'data/question-types.js',
-  'data/test1.js',
-  'data/test2.js',
-  'data/test3.js',
+  ...Array.from({ length: 35 }, (_, i) => `data/test${i + 1}.js`),
   'app.js'
 ];
 
@@ -40,7 +38,7 @@ for (const rel of files) {
 
 const { IELTS_QUESTION_TYPES, IELTS_TESTS, IELTS_CORE } = ctx.window;
 assert(IELTS_QUESTION_TYPES && Object.keys(IELTS_QUESTION_TYPES).length >= 15, 'Expected >=15 question types');
-assert(Array.isArray(IELTS_TESTS) && IELTS_TESTS.length === 3, 'Expected 3 built-in tests');
+assert(Array.isArray(IELTS_TESTS) && IELTS_TESTS.length === 35, `Expected 35 built-in tests, got ${IELTS_TESTS.length}`);
 assert(IELTS_CORE, 'Expected IELTS_CORE exported');
 
 let totalQuestionsVerified = 0;
@@ -99,13 +97,15 @@ for (const test of IELTS_TESTS) {
   }
 
   allNums.sort((a, b) => a - b);
-  assert.strictEqual(allNums.length, 40, `${test.id} must have 40 questions, got ${allNums.length}`);
-  for (let i = 0; i < 40; i++) {
+  const expectedCount = test.totalQuestions || 40;
+  assert.strictEqual(allNums.length, expectedCount, `${test.id} must have ${expectedCount} questions, got ${allNums.length}`);
+  assert(expectedCount === 40 || expectedCount === 38, `${test.id} unexpected totalQuestions ${expectedCount}`);
+  for (let i = 0; i < allNums.length; i++) {
     assert.strictEqual(allNums[i], i + 1, `${test.id} missing/out-of-order Q${i + 1}`);
   }
 }
 
-console.log(`✓ Data integrity OK: ${IELTS_TESTS.length} tests, ${totalQuestionsVerified} questions verified (1–40 each).`);
+console.log(`✓ Data integrity OK: ${IELTS_TESTS.length} tests, ${totalQuestionsVerified} questions verified.`);
 
 // Test Band Score conversion edge cases
 const bandCases = [

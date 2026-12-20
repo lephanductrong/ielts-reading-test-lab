@@ -2504,8 +2504,8 @@
           <div>
             <h1>Quản lý bộ đề & Nhập thêm đề từ sách</h1>
             <p>
-              Hiện đã tích hợp nguyên văn <strong>Test 1–3 (9 passages, 120 câu hỏi)</strong> kèm đáp án chuẩn.
-              Các đề còn lại trong sách (Test 4–35) có thể nhập thêm dễ dàng dưới dạng JSON và lưu trực tiếp trong trình duyệt.
+              Hiện đã tích hợp nguyên văn <strong>toàn bộ ${builtIn.length} đề thi (${builtIn.reduce((sum, t) => sum + (t.sections ? t.sections.length : 0), 0)} passages, ${builtIn.reduce((sum, t) => sum + (t.totalQuestions || 40), 0).toLocaleString('en-US')} câu hỏi)</strong> từ sách kèm đáp án chuẩn.
+              Bạn có thể nhập thêm đề tùy chỉnh dưới dạng JSON và lưu trực tiếp trong trình duyệt.
             </p>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
