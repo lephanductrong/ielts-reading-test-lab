@@ -764,6 +764,9 @@
     if (viewName !== 'tfng' && window.IELTS_TFNG_UI && typeof window.IELTS_TFNG_UI.stopTimer === 'function') {
       window.IELTS_TFNG_UI.stopTimer();
     }
+    if (viewName !== 'cam21' && window.IELTS_CAM21_UI && typeof window.IELTS_CAM21_UI.stopTimer === 'function') {
+      window.IELTS_CAM21_UI.stopTimer();
+    }
     updateNavHighlight();
     updateTimerPill();
     render();
@@ -786,6 +789,7 @@
     else if (state.view === 'results') renderResults(main);
     else if (state.view === 'analytics') renderAnalytics(main);
     else if (state.view === 'tfng' && window.IELTS_TFNG_UI) window.IELTS_TFNG_UI.render(main);
+    else if (state.view === 'cam21' && window.IELTS_CAM21_UI) window.IELTS_CAM21_UI.render(main);
     else if (state.view === 'manage') renderManage(main);
   }
 
