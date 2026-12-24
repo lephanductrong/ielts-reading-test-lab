@@ -300,9 +300,34 @@
     };
   }
 
+  const QUESTION_TYPE_ALIASES = {
+    note_completion: 'summary_completion',
+    notes_completion: 'summary_completion',
+    summary_completion_list: 'summary_completion_bank',
+    summary_completion_box: 'summary_completion_bank',
+    multiple_choice_two: 'multiple_choice_multi',
+    multiple_choice_multiple: 'multiple_choice_multi',
+    choose_two: 'multiple_choice_multi'
+  };
+
+  function normalizeImportedTest(obj) {
+    if (!obj || typeof obj !== 'object' || !Array.isArray(obj.sections)) return obj;
+    for (const sec of obj.sections) {
+      if (!sec || !Array.isArray(sec.groups)) continue;
+      for (const g of sec.groups) {
+        if (!g) continue;
+        if (g.type && QUESTION_TYPE_ALIASES[g.type]) {
+          g.type = QUESTION_TYPE_ALIASES[g.type];
+        }
+      }
+    }
+    return obj;
+  }
+
   function validateTestObject(obj) {
     const errors = [];
     if (!obj || typeof obj !== 'object') return ['Dữ liệu không phải JSON object hợp lệ.'];
+    normalizeImportedTest(obj);
     if (!obj.id || typeof obj.id !== 'string') errors.push('Thiếu trường "id" (chuỗi).');
     if (!obj.title || typeof obj.title !== 'string') errors.push('Thiếu trường "title" (chuỗi).');
     if (!Array.isArray(obj.sections) || obj.sections.length === 0) {
