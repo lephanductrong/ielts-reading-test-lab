@@ -17,7 +17,8 @@
   const SUPABASE_CONFIG = {
     url: 'https://jhbeemhklnwnwshnhuyz.supabase.co',
     publishableKey: 'sb_publishable_G0-i6tEaQnNDziKTwk22Vw_osL8zMTf',
-    table: 'test_attempts'
+    table: 'test_attempts',
+    testsTable: 'custom_tests'
   };
 
   // Official IELTS Academic Reading Band Score Conversion (raw / 40)
@@ -729,6 +730,84 @@
     if (pct >= 75) return 'good';
     if (pct >= 55) return 'warn';
     return 'bad';
+  }
+
+  async function syncCustomTestsFromSupabase() {
+    if (typeof fetch !== 'function') return;
+    try {
+      const url = `${SUPABASE_CONFIG.url}/rest/v1/${SUPABASE_CONFIG.testsTable}?select=id,title,source,total_questions,payload,imported_at&order=imported_at.desc&limit=200`;
+      const res = await fetch(url, {
+        headers: supabaseHeaders(),
+        cache: 'no-store'
+      });
+      if (!res.ok) return;
+      const rows = await res.json();
+      if (!Array.isArray(rows)) return;
+
+      const byId = new Map();
+      for (const localT of state.customTests || []) {
+        if (localT && localT.id) byId.set(localT.id, localT);
+      }
+      for (const row of rows) {
+        if (!row || !row.payload || typeof row.payload !== 'object') continue;
+        const testObj = {
+          ...row.payload,
+          id: row.id,
+          title: row.payload.title || row.title,
+          importedAt: row.imported_at ? new Date(row.imported_at).getTime() : (row.payload.importedAt || 0)
+        };
+        byId.set(row.id, testObj);
+      }
+      state.customTests = Array.from(byId.values()).sort(
+        (a, b) => Number(b.importedAt || 0) - Number(a.importedAt || 0)
+      );
+      saveJSON(STORAGE_KEYS.customTests, state.customTests);
+      if (state.view === 'home' || state.view === 'manage') render();
+    } catch (_) {}
+  }
+
+  async function saveCustomTestsToSupabase(tests) {
+    if (typeof fetch !== 'function' || !Array.isArray(tests) || !tests.length) return false;
+    try {
+      const rows = tests.map((t) => {
+        const qCount = (t.sections || []).reduce(
+          (acc, s) => acc + (s.groups || []).reduce((a, g) => a + (g.questions || []).length, 0),
+          0
+        );
+        return {
+          id: String(t.id),
+          title: String(t.title || t.id),
+          source: String(t.source || 'Imported JSON'),
+          total_questions: Number(t.totalQuestions || qCount || 0),
+          payload: t,
+          imported_at: t.importedAt ? new Date(t.importedAt).toISOString() : new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        };
+      });
+      const url = `${SUPABASE_CONFIG.url}/rest/v1/${SUPABASE_CONFIG.testsTable}?on_conflict=id`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: supabaseHeaders({ 'Prefer': 'resolution=merge-duplicates,return=minimal' }),
+        body: JSON.stringify(rows)
+      });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  async function deleteCustomTestFromSupabase(testId) {
+    if (typeof fetch !== 'function' || !testId) return false;
+    try {
+      const url = `${SUPABASE_CONFIG.url}/rest/v1/${SUPABASE_CONFIG.testsTable}?id=eq.${encodeURIComponent(testId)}`;
+      const res = await fetch(url, {
+        method: 'DELETE',
+        headers: supabaseHeaders({ 'Prefer': 'return=minimal' })
+      });
+      return res.ok;
+    } catch (_) {
+      return false;
+    }
   }
 
   function showToast(message, type) {
@@ -2872,9 +2951,17 @@
       if (addedCount > 0) summary.push(`thêm mới ${addedCount} đề`);
       if (updatedCount > 0) summary.push(`cập nhật ${updatedCount} đề`);
       const toastMsg = validTests.length === 1
-        ? `Đã nhập thành công "${validTests[0].title}"!`
-        : `Đã nhập ${validTests.length}/${testList.length} đề (${summary.join(', ')})!`;
+        ? `Đã nhập "${validTests[0].title}" — đang lưu vào database...`
+        : `Đã nhập ${validTests.length}/${testList.length} đề (${summary.join(', ')}) — đang lưu vào database...`;
       showToast(toastMsg, allErrors.length ? 'warning' : 'success');
+
+      saveCustomTestsToSupabase(validTests).then((ok) => {
+        if (ok) {
+          showToast(`Đã lưu ${validTests.length} đề vào database (Supabase)!`, 'success');
+        } else {
+          showToast('Đã lưu trên trình duyệt nhưng chưa đồng bộ được database.', 'warning');
+        }
+      });
 
       if (allErrors.length) {
         // Keep page state intact so user can inspect which tests failed
@@ -2907,7 +2994,9 @@
         const id = btn.dataset.delTest;
         state.customTests = state.customTests.filter((t) => t.id !== id);
         saveJSON(STORAGE_KEYS.customTests, state.customTests);
-        showToast('Đã xóa đề tự nhập.', 'neutral');
+        deleteCustomTestFromSupabase(id).then((ok) => {
+          showToast(ok ? 'Đã xóa đề khỏi database (Supabase).' : 'Đã xóa đề trên trình duyệt.', 'neutral');
+        });
         render();
       });
     });
@@ -2954,6 +3043,7 @@
 
     render();
     syncScoresFromServer();
+    syncCustomTestsFromSupabase();
   }
 
   if (document.readyState === 'loading') {
