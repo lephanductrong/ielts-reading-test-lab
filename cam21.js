@@ -228,12 +228,13 @@
     return out;
   }
 
-  function gradeAndSaveAttempt({ slotId, source, userAnswers, answerKeys, elapsedSeconds, testerName, typeBreakdown }) {
+  function gradeAndSaveAttempt({ slotId, source, userAnswers, answerKeys, elapsedSeconds, testerName, explanations, typeMap }) {
     const slot = getSlot(slotId);
     const items = [];
     let rawScore = 0;
     let skippedCount = 0;
     let wrongCount = 0;
+    const typeCounts = {};
 
     const pRanges = [
       { label: 'Passage 1 (Q1–13)', start: 1, end: 13, correct: 0, total: 0 },
@@ -248,6 +249,12 @@
       const p = pRanges.find((r) => n >= r.start && n <= r.end);
       if (p) p.total++;
 
+      const qType = (typeMap && typeMap[n]) || null;
+      if (qType) {
+        if (!typeCounts[qType]) typeCounts[qType] = { type: qType, correct: 0, total: 0 };
+        typeCounts[qType].total++;
+      }
+
       let status = 'wrong';
       if (!u) {
         status = 'skipped';
@@ -256,10 +263,14 @@
         status = 'correct';
         rawScore++;
         if (p) p.correct++;
+        if (qType) typeCounts[qType].correct++;
       } else {
         wrongCount++;
       }
-      items.push({ num: n, user: u, key: k, status });
+      const item = { num: n, user: u, key: k, status };
+      if (explanations && explanations[n]) item.explanation = String(explanations[n]);
+      if (qType) item.type = qType;
+      items.push(item);
     }
 
     const gradedTotal = items.length;
@@ -274,6 +285,13 @@
       total: p.total,
       pct: p.total > 0 ? Math.round((p.correct / p.total) * 100) : 0
     }));
+
+    const typeBreakdown = Object.keys(typeCounts).length
+      ? Object.values(typeCounts).map((t) => ({
+          ...t,
+          pct: t.total > 0 ? Math.round((t.correct / t.total) * 100) : 0
+        })).sort((a, b) => a.pct - b.pct)
+      : null;
 
     const attempt = {
       id: `c21-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -290,7 +308,7 @@
       skippedCount,
       elapsedSeconds: Number(elapsedSeconds || 0),
       passageStats,
-      typeBreakdown: typeBreakdown || null,
+      typeBreakdown,
       items,
       date: new Date().toISOString()
     };
@@ -615,7 +633,7 @@
         <div class="page-header" style="margin-bottom:14px;">
           <div>
             <h1>Import đề JSON cá nhân — Cambridge 21</h1>
-            <p>Nạp file JSON từ bản Cambridge IELTS 21 hợp pháp của bạn để làm trực tiếp trong giao diện chia 2 cột kèm đồng hồ và chấm điểm tự động.</p>
+            <p>Hỗ trợ nạp <strong>1 đề lẻ</strong> hoặc <strong>mảng cả 4 đề cùng lúc</strong> (ví dụ: <code>cambridge-ielts-21-reading-all.json</code>). Dữ liệu chỉ lưu cục bộ trong trình duyệt của bạn.</p>
           </div>
           <button type="button" class="btn btn-sm" id="cam21-download-tpl">Tải JSON mẫu (Test ${slot.num})</button>
         </div>
@@ -799,6 +817,26 @@
           </div>
         </section>
 
+        ${Array.isArray(attempt.typeBreakdown) && attempt.typeBreakdown.length ? `
+          <section class="card card-pad" style="margin-bottom:18px;">
+            <h2 class="tfng-h2">Phân tích theo Dạng câu hỏi</h2>
+            <div class="tfng-trap-chart">
+              ${attempt.typeBreakdown.map((t) => {
+                const label = t.type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                return `
+                  <div class="bar-chart-row">
+                    <div class="bar-label"><strong>${escapeHtml(label)}</strong></div>
+                    <div class="bar-track">
+                      <div class="bar-fill" style="width:${t.total > 0 ? Math.max(4, t.pct) : 0}%;background:${t.pct >= 75 ? 'var(--success)' : t.pct >= 50 ? 'var(--warning)' : 'var(--danger)'};"></div>
+                    </div>
+                    <div class="bar-stats">${t.correct}/${t.total} (${t.pct}%)</div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </section>
+        ` : ''}
+
         <section class="card card-pad">
           <h2 class="tfng-h2">Bảng so sánh chi tiết từng câu</h2>
           <div class="table-wrap">
@@ -809,6 +847,7 @@
                   <th>Bài làm của bạn</th>
                   <th>Đáp án chuẩn</th>
                   <th>Kết quả</th>
+                  ${(attempt.items || []).some((it) => it.explanation) ? '<th>Giải thích</th>' : ''}
                 </tr>
               </thead>
               <tbody>
@@ -822,6 +861,7 @@
                         ${it.status === 'correct' ? 'Đúng' : it.status === 'skipped' ? 'Bỏ trống' : 'Sai'}
                       </span>
                     </td>
+                    ${(attempt.items || []).some((x) => x.explanation) ? `<td style="font-size:0.84rem;color:var(--text-secondary);">${escapeHtml(it.explanation || '')}</td>` : ''}
                   </tr>
                 `).join('')}
               </tbody>
@@ -973,13 +1013,36 @@
     document.getElementById('cam21-import-save')?.addEventListener('click', () => {
       const msg = document.getElementById('cam21-import-msg');
       try {
-        const obj = JSON.parse(document.getElementById('cam21-json-text')?.value || '');
-        const err = validateImportedTest(obj);
+        const parsed = JSON.parse(document.getElementById('cam21-json-text')?.value || '');
+        if (Array.isArray(parsed)) {
+          let importedCount = 0;
+          for (let i = 0; i < parsed.length && i < TEST_SLOTS.length; i++) {
+            const obj = parsed[i];
+            const err = validateImportedTest(obj);
+            if (err) {
+              if (msg) msg.innerHTML = `<span style="color:var(--danger);font-weight:700;">✗ Đề #${i + 1}: ${escapeHtml(err)}</span>`;
+              return;
+            }
+            const num = Number(obj.number);
+            const targetSlot = (num >= 1 && num <= 4) ? TEST_SLOTS[num - 1] : TEST_SLOTS[i];
+            cState.store.importedTests[targetSlot.id] = obj;
+            importedCount++;
+          }
+          if (importedCount === 0) {
+            if (msg) msg.innerHTML = '<span style="color:var(--danger);font-weight:700;">✗ Mảng JSON trống.</span>';
+            return;
+          }
+          saveStore();
+          cState.subtab = 'overview';
+          render(main);
+          return;
+        }
+        const err = validateImportedTest(parsed);
         if (err) {
           if (msg) msg.innerHTML = `<span style="color:var(--danger);font-weight:700;">✗ ${escapeHtml(err)}</span>`;
           return;
         }
-        cState.store.importedTests[cState.activeSlotId] = obj;
+        cState.store.importedTests[cState.activeSlotId] = parsed;
         saveStore();
         if (msg) msg.innerHTML = '<span style="color:var(--success);font-weight:700;">✓ Đã lưu đề thành công vào trình duyệt!</span>';
         render(main);
@@ -1024,12 +1087,16 @@
       const test = cState.store.importedTests[cState.activeSlotId];
       if (!test) return;
       const keys = {};
+      const explanations = {};
+      const typeMap = {};
       for (const s of test.sections) {
         for (const g of s.groups) {
           for (const q of g.questions) {
             keys[q.num] = Array.isArray(q.acceptedAnswers) && q.acceptedAnswers.length
               ? [q.answer, ...q.acceptedAnswers].join(' / ')
               : String(q.answer);
+            if (q.explanation) explanations[q.num] = q.explanation;
+            if (g.type) typeMap[q.num] = g.type;
           }
         }
       }
@@ -1039,7 +1106,9 @@
         userAnswers: cState.runnerAnswers,
         answerKeys: keys,
         elapsedSeconds: cState.runnerElapsed,
-        testerName: cState.graderTesterName
+        testerName: cState.graderTesterName,
+        explanations,
+        typeMap
       });
       if (attempt) {
         cState.activeResultId = attempt.id;
