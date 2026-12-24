@@ -2542,13 +2542,13 @@
 
         <div class="card card-pad">
           <div class="section-title">
-            <span>Nhập đề mới (JSON)</span>
+            <span>Nhập đề mới (JSON — hỗ trợ 1 hoặc nhiều đề cùng lúc)</span>
             <label class="btn btn-sm" style="cursor:pointer;">
               Chọn file .json
-              <input type="file" id="input-json-file" accept=".json,application/json" style="display:none;" />
+              <input type="file" id="input-json-file" accept=".json,application/json" multiple style="display:none;" />
             </label>
           </div>
-          <textarea id="import-json-text" class="code-textarea" placeholder='Dán đối tượng JSON đề thi theo đúng schema (có id, title, sections, paragraphs, groups, questions)...'></textarea>
+          <textarea id="import-json-text" class="code-textarea" placeholder='Dán 1 đối tượng JSON đề thi ({ id, title, sections... }), mảng nhiều đề ([{...}, {...}]), hoặc { "tests": [...] }...'></textarea>
           <div id="import-errors" style="margin-top:10px;color:var(--danger);font-size:13px;"></div>
           <div style="margin-top:12px;display:flex;gap:8px;justify-content:flex-end;">
             <button class="btn btn-primary" id="btn-import-json" type="button">Kiểm tra & Nhập đề</button>
@@ -2614,14 +2614,43 @@
     });
 
     document.getElementById('input-json-file')?.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        const ta = document.getElementById('import-json-text');
-        if (ta) ta.value = String(reader.result || '');
-      };
-      reader.readAsText(file, 'utf-8');
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      const ta = document.getElementById('import-json-text');
+      const errBox = document.getElementById('import-errors');
+      if (errBox) errBox.innerHTML = '';
+
+      if (files.length === 1) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (ta) ta.value = String(reader.result || '');
+        };
+        reader.readAsText(files[0], 'utf-8');
+        return;
+      }
+
+      // Multiple files selected: read all and merge into one JSON array
+      Promise.all(files.map((file) => new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          try {
+            const parsed = JSON.parse(String(reader.result || ''));
+            if (Array.isArray(parsed)) resolve(parsed);
+            else if (parsed && Array.isArray(parsed.tests)) resolve(parsed.tests);
+            else resolve([parsed]);
+          } catch (err) {
+            reject(new Error(`${file.name}: ${err.message}`));
+          }
+        };
+        reader.onerror = () => reject(new Error(`Không đọc được file ${file.name}`));
+        reader.readAsText(file, 'utf-8');
+      }))).then((groups) => {
+        const merged = groups.flat();
+        if (ta) ta.value = JSON.stringify(merged, null, 2);
+        showToast(`Đã tải ${merged.length} đề từ ${files.length} file. Bấm "Kiểm tra & Nhập đề" để lưu.`, 'neutral');
+      }).catch((err) => {
+        if (errBox) errBox.textContent = 'Lỗi đọc file JSON: ' + err.message;
+      });
     });
 
     document.getElementById('btn-import-json')?.addEventListener('click', () => {
@@ -2635,18 +2664,74 @@
         errBox.textContent = 'Lỗi cú pháp JSON: ' + err.message;
         return;
       }
-      const errors = validateTestObject(parsed);
-      if (errors.length) {
-        errBox.innerHTML = errors.map((e) => `• ${escapeHtml(e)}`).join('<br>');
+
+      let testList = [];
+      if (Array.isArray(parsed)) {
+        testList = parsed;
+      } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.tests)) {
+        testList = parsed.tests;
+      } else if (parsed && typeof parsed === 'object') {
+        testList = [parsed];
+      } else {
+        errBox.textContent = 'JSON phải là một đối tượng đề thi hoặc mảng nhiều đề thi.';
         return;
       }
-      // Replace if same id already exists in customTests
-      const existsIdx = state.customTests.findIndex((t) => t.id === parsed.id);
-      if (existsIdx >= 0) state.customTests[existsIdx] = parsed;
-      else state.customTests.push(parsed);
+
+      if (testList.length === 0) {
+        errBox.textContent = 'Danh sách đề thi trong JSON đang trống.';
+        return;
+      }
+
+      const allErrors = [];
+      const validTests = [];
+      testList.forEach((item, idx) => {
+        const errs = validateTestObject(item);
+        const label = (item && (item.title || item.id)) ? String(item.title || item.id) : `Đề #${idx + 1}`;
+        if (errs.length) {
+          errs.forEach((msg) => allErrors.push(`[${label}] ${msg}`));
+        } else {
+          validTests.push(item);
+        }
+      });
+
+      if (validTests.length === 0) {
+        errBox.innerHTML = allErrors.map((e) => `• ${escapeHtml(e)}`).join('<br>');
+        return;
+      }
+
+      let addedCount = 0;
+      let updatedCount = 0;
+      validTests.forEach((t) => {
+        const existsIdx = state.customTests.findIndex((x) => x.id === t.id);
+        if (existsIdx >= 0) {
+          state.customTests[existsIdx] = t;
+          updatedCount++;
+        } else {
+          state.customTests.push(t);
+          addedCount++;
+        }
+      });
       saveJSON(STORAGE_KEYS.customTests, state.customTests);
-      showToast(`Đã nhập thành công "${parsed.title}"!`, 'success');
-      render();
+
+      const summary = [];
+      if (addedCount > 0) summary.push(`thêm mới ${addedCount} đề`);
+      if (updatedCount > 0) summary.push(`cập nhật ${updatedCount} đề`);
+      const toastMsg = validTests.length === 1
+        ? `Đã nhập thành công "${validTests[0].title}"!`
+        : `Đã nhập ${validTests.length}/${testList.length} đề (${summary.join(', ')})!`;
+      showToast(toastMsg, allErrors.length ? 'warning' : 'success');
+
+      if (allErrors.length) {
+        // Keep page state intact so user can inspect which tests failed
+        render();
+        const nextErrBox = document.getElementById('import-errors');
+        if (nextErrBox) {
+          nextErrBox.innerHTML = `<strong>Đã nhập ${validTests.length}/${testList.length} đề. Các lỗi còn lại:</strong><br>` +
+            allErrors.map((e) => `• ${escapeHtml(e)}`).join('<br>');
+        }
+      } else {
+        render();
+      }
     });
 
     main.querySelectorAll('[data-export-test]').forEach((btn) => {
