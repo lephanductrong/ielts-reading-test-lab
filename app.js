@@ -608,9 +608,66 @@
     }
   }
 
+  function getSortedCustomTests() {
+    const custom = Array.isArray(state.customTests) ? state.customTests.slice() : [];
+    return custom
+      .map((t, idx) => ({ t, idx, ts: Number(t.importedAt || 0) }))
+      .sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.idx - a.idx))
+      .map((x) => x.t);
+  }
+
   function getAllTests() {
     const builtIn = Array.isArray(window.IELTS_TESTS) ? window.IELTS_TESTS : [];
-    return builtIn.concat(state.customTests || []);
+    return getSortedCustomTests().concat(builtIn);
+  }
+
+  function matchesTestSearch(t, query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return true;
+    if (String(t.title || '').toLowerCase().includes(q)) return true;
+    if (String(t.source || '').toLowerCase().includes(q)) return true;
+    if (String(t.id || '').toLowerCase().includes(q)) return true;
+    if (Array.isArray(t.sections)) {
+      for (const s of t.sections) {
+        if (String(s.title || '').toLowerCase().includes(q)) return true;
+      }
+    }
+    return false;
+  }
+
+  function openAnswerKeyModal(testId) {
+    const t = findTest(testId);
+    if (!t) return;
+    const bodyHtml = (t.sections || []).map((s, si) => {
+      const qs = (s.groups || []).flatMap((g) => g.questions || []);
+      const rows = qs.map((q) => {
+        const accepted = Array.isArray(q.acceptedAnswers)
+          ? q.acceptedAnswers.filter((a) => String(a).toLowerCase() !== String(q.answer).toLowerCase())
+          : [];
+        return `
+          <div class="ak-item">
+            <span class="ak-num">${q.num}</span>
+            <div class="ak-main">
+              <strong>${escapeHtml(q.answer)}</strong>
+              ${accepted.length ? `<span class="ak-alt">(hoặc: ${escapeHtml(accepted.join(' / '))})</span>` : ''}
+              ${q.explanation ? `<div class="ak-exp">${escapeHtml(q.explanation)}</div>` : ''}
+            </div>
+          </div>
+        `;
+      }).join('');
+      return `
+        <div class="ak-section">
+          <h4 class="ak-section-title">Passage ${s.number || si + 1}: ${escapeHtml(s.title || '')}</h4>
+          <div class="ak-grid">${rows}</div>
+        </div>
+      `;
+    }).join('');
+
+    openModal(
+      `🔑 Answer Key — ${t.title}`,
+      `<div class="ak-container">${bodyHtml}</div>`,
+      [{ label: 'Đóng', className: 'btn-primary' }]
+    );
   }
 
   function findTest(testId) {
@@ -1026,48 +1083,71 @@
       </div>
     `;
 
-    const testCardsHtml = tests.map((t) => {
-      const attForTest = state.history.filter((a) => a.testId === t.id && a.mode === 'full');
-      const lastAtt = attForTest[0];
-      const totalQ = t.sections.reduce((acc, s) => acc + s.groups.reduce((a, g) => a + g.questions.length, 0), 0);
-
-      const sectionsRows = t.sections.map((s) => {
-        const sTypes = Array.from(new Set(s.groups.map((g) => getQT(g.type).code))).join(' • ');
-        const qCount = s.groups.reduce((a, g) => a + g.questions.length, 0);
+    const customIds = new Set((state.customTests || []).map((x) => x.id));
+    const renderTestCards = (list) => {
+      if (!list.length) {
         return `
-          <div class="test-section-row">
-            <div class="test-section-info">
-              <strong>Passage ${s.number}: ${escapeHtml(s.title)}</strong>
-              <span>Q${s.questionRange || ''} (${qCount} câu) • ${escapeHtml(sTypes)}</span>
+          <div class="empty-state" style="grid-column:1 / -1;">
+            <div class="empty-icon">🔍</div>
+            <h3>Không tìm thấy đề phù hợp</h3>
+            <p>Thử từ khóa khác (tên đề, số đề, nguồn sách hoặc tên passage).</p>
+          </div>
+        `;
+      }
+      return list.map((t) => {
+        const attForTest = state.history.filter((a) => a.testId === t.id && a.mode === 'full');
+        const lastAtt = attForTest[0];
+        const totalQ = t.sections.reduce((acc, s) => acc + s.groups.reduce((a, g) => a + g.questions.length, 0), 0);
+        const isImported = customIds.has(t.id);
+
+        const sectionsRows = t.sections.map((s) => {
+          const sTypes = Array.from(new Set(s.groups.map((g) => getQT(g.type).code))).join(' • ');
+          const qCount = s.groups.reduce((a, g) => a + g.questions.length, 0);
+          return `
+            <div class="test-section-row">
+              <div class="test-section-info">
+                <strong>Passage ${s.number}: ${escapeHtml(s.title)}</strong>
+                <span>Q${s.questionRange || ''} (${qCount} câu) • ${escapeHtml(sTypes)}</span>
+              </div>
+              <button class="btn btn-sm" data-start-test="${escapeHtml(t.id)}" data-start-section="${s.number}" type="button">Luyện (${s.recommendedMinutes || 20}p)</button>
             </div>
-            <button class="btn btn-sm" data-start-test="${escapeHtml(t.id)}" data-start-section="${s.number}" type="button">Luyện (${s.recommendedMinutes || 20}p)</button>
+          `;
+        }).join('');
+
+        return `
+          <div class="test-card">
+            <div class="test-card-top">
+              <div>
+                <h3>${escapeHtml(t.title)}</h3>
+                <div class="test-card-meta">
+                  ${isImported ? '<span class="badge badge-success" style="margin-right:6px;">Mới import</span>' : ''}
+                  ${escapeHtml(t.source || 'IELTS Academic Reading')} • ${totalQ} câu • ${t.durationMinutes || 60} phút
+                </div>
+              </div>
+              ${lastAtt
+                ? `<span class="badge ${lastAtt.band >= 7 ? 'badge-success' : lastAtt.band >= 5.5 ? 'badge-primary' : 'badge-warning'}">Band ${lastAtt.band.toFixed(1)}</span>`
+                : `<span class="badge badge-neutral">Chưa làm</span>`}
+            </div>
+            <div class="test-sections-list">
+              ${sectionsRows}
+            </div>
+            <div class="test-card-footer">
+              <span style="font-size:12px;color:var(--text-muted);">
+                ${lastAtt ? `Lần gần nhất: ${lastAtt.rawScore}/${lastAtt.totalQuestions} (${formatDate(lastAtt.submittedAt)})` : 'Gợi ý: Làm Full Test 60 phút để tính Band chuẩn.'}
+              </span>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                <button class="btn btn-sm" data-view-answer-key="${escapeHtml(t.id)}" type="button">🔑 Đáp án</button>
+                <button class="btn btn-primary btn-sm" data-start-test="${escapeHtml(t.id)}" type="button">Làm Full Test (60p)</button>
+              </div>
+            </div>
           </div>
         `;
       }).join('');
+    };
 
-      return `
-        <div class="test-card">
-          <div class="test-card-top">
-            <div>
-              <h3>${escapeHtml(t.title)}</h3>
-              <div class="test-card-meta">${escapeHtml(t.source || 'IELTS Academic Reading')} • ${totalQ} câu • ${t.durationMinutes || 60} phút</div>
-            </div>
-            ${lastAtt
-              ? `<span class="badge ${lastAtt.band >= 7 ? 'badge-success' : lastAtt.band >= 5.5 ? 'badge-primary' : 'badge-warning'}">Band ${lastAtt.band.toFixed(1)}</span>`
-              : `<span class="badge badge-neutral">Chưa làm</span>`}
-          </div>
-          <div class="test-sections-list">
-            ${sectionsRows}
-          </div>
-          <div class="test-card-footer">
-            <span style="font-size:12px;color:var(--text-muted);">
-              ${lastAtt ? `Lần gần nhất: ${lastAtt.rawScore}/${lastAtt.totalQuestions} (${formatDate(lastAtt.submittedAt)})` : 'Gợi ý: Làm Full Test 60 phút để tính Band chuẩn.'}
-            </span>
-            <button class="btn btn-primary btn-sm" data-start-test="${escapeHtml(t.id)}" type="button">Làm Full Test (60p)</button>
-          </div>
-        </div>
-      `;
-    }).join('');
+    const searchQuery = state.testSearch || '';
+    const filteredTests = tests.filter((t) => matchesTestSearch(t, searchQuery));
+    const testCardsHtml = renderTestCards(filteredTests);
 
     const recentRows = state.history.slice(0, 10).map((att) => `
       <tr>
@@ -1120,11 +1200,18 @@
         ${resumeBanner}
         ${kpisHtml}
 
-        <div class="section-title">
-          <span>Bộ đề luyện tập (${tests.length} đề • ${tests.length * 3} passages)</span>
-          <button class="btn btn-sm btn-ghost" id="btn-go-manage" type="button">+ Nhập thêm đề JSON</button>
+        <div class="section-title" style="flex-wrap:wrap;gap:10px;">
+          <span id="home-tests-count">Bộ đề luyện tập (${filteredTests.length}/${tests.length} đề • ${tests.length * 3} passages)</span>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <div class="test-search-wrap">
+              <span class="test-search-icon">🔍</span>
+              <input id="home-test-search" class="test-search-input" type="search" placeholder="Tìm tên đề, số đề, passage..." value="${escapeHtml(searchQuery)}" />
+              <button id="home-test-search-clear" class="test-search-clear ${searchQuery ? '' : 'hidden'}" type="button" aria-label="Xóa tìm kiếm">×</button>
+            </div>
+            <button class="btn btn-sm btn-ghost" id="btn-go-manage" type="button">+ Nhập thêm đề JSON</button>
+          </div>
         </div>
-        <div class="tests-grid">${testCardsHtml}</div>
+        <div class="tests-grid" id="home-tests-grid">${testCardsHtml}</div>
 
         <div class="card card-pad">
           <div class="section-title">
@@ -1186,12 +1273,48 @@
       showToast('Đã hủy bản nháp.', 'neutral');
     });
 
-    main.querySelectorAll('[data-start-test]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const testId = btn.dataset.startTest;
-        const secNum = btn.dataset.startSection ? Number(btn.dataset.startSection) : null;
-        beginTest(testId, secNum);
+    const bindTestCardActions = (scope) => {
+      scope.querySelectorAll('[data-start-test]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const testId = btn.dataset.startTest;
+          const secNum = btn.dataset.startSection ? Number(btn.dataset.startSection) : null;
+          beginTest(testId, secNum);
+        });
       });
+      scope.querySelectorAll('[data-view-answer-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          openAnswerKeyModal(btn.dataset.viewAnswerKey);
+        });
+      });
+    };
+
+    bindTestCardActions(main);
+
+    const searchInput = document.getElementById('home-test-search');
+    const clearBtn = document.getElementById('home-test-search-clear');
+    const applySearch = (val) => {
+      state.testSearch = val;
+      const nextFiltered = tests.filter((t) => matchesTestSearch(t, val));
+      const grid = document.getElementById('home-tests-grid');
+      const countEl = document.getElementById('home-tests-count');
+      if (grid) {
+        grid.innerHTML = renderTestCards(nextFiltered);
+        bindTestCardActions(grid);
+      }
+      if (countEl) {
+        countEl.textContent = `Bộ đề luyện tập (${nextFiltered.length}/${tests.length} đề • ${tests.length * 3} passages)`;
+      }
+      if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !val.trim());
+      }
+    };
+    searchInput?.addEventListener('input', (e) => applySearch(e.target.value));
+    clearBtn?.addEventListener('click', () => {
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+      }
+      applySearch('');
     });
 
     main.querySelectorAll('[data-open-result]').forEach((btn) => {
@@ -2508,25 +2631,29 @@
 
   function renderManage(main) {
     const builtIn = Array.isArray(window.IELTS_TESTS) ? window.IELTS_TESTS : [];
-    const custom = state.customTests || [];
+    const custom = getSortedCustomTests();
 
-    const testRows = builtIn.map((t) => `
+    const testRows = custom.map((t) => `
+      <tr>
+        <td><strong>${escapeHtml(t.title)}</strong></td>
+        <td><span class="badge badge-success">Mới import (JSON)</span></td>
+        <td>${t.sections.length} passages</td>
+        <td>${t.sections.reduce((a, s) => a + s.groups.reduce((x, g) => x + g.questions.length, 0), 0)} câu</td>
+        <td style="display:flex;gap:6px;">
+          <button class="btn btn-sm" data-view-answer-key="${escapeHtml(t.id)}" type="button">🔑 Đáp án</button>
+          <button class="btn btn-sm" data-export-test="${escapeHtml(t.id)}" type="button">Xuất</button>
+          <button class="btn btn-sm btn-ghost" data-del-test="${escapeHtml(t.id)}" type="button" style="color:var(--danger);">Xóa</button>
+        </td>
+      </tr>
+    `).join('') + builtIn.map((t) => `
       <tr>
         <td><strong>${escapeHtml(t.title)}</strong></td>
         <td><span class="badge badge-primary">Có sẵn (từ sách)</span></td>
         <td>${t.sections.length} passages</td>
         <td>${t.sections.reduce((a, s) => a + s.groups.reduce((x, g) => x + g.questions.length, 0), 0)} câu</td>
-        <td><button class="btn btn-sm" data-export-test="${escapeHtml(t.id)}" type="button">Xuất JSON</button></td>
-      </tr>
-    `).join('') + custom.map((t) => `
-      <tr>
-        <td><strong>${escapeHtml(t.title)}</strong></td>
-        <td><span class="badge badge-success">Đã nhập (JSON)</span></td>
-        <td>${t.sections.length} passages</td>
-        <td>${t.sections.reduce((a, s) => a + s.groups.reduce((x, g) => x + g.questions.length, 0), 0)} câu</td>
         <td style="display:flex;gap:6px;">
-          <button class="btn btn-sm" data-export-test="${escapeHtml(t.id)}" type="button">Xuất</button>
-          <button class="btn btn-sm btn-ghost" data-del-test="${escapeHtml(t.id)}" type="button" style="color:var(--danger);">Xóa</button>
+          <button class="btn btn-sm" data-view-answer-key="${escapeHtml(t.id)}" type="button">🔑 Đáp án</button>
+          <button class="btn btn-sm" data-export-test="${escapeHtml(t.id)}" type="button">Xuất JSON</button>
         </td>
       </tr>
     `).join('');
@@ -2726,7 +2853,10 @@
 
       let addedCount = 0;
       let updatedCount = 0;
-      validTests.forEach((t) => {
+      const nowBase = Date.now();
+      validTests.forEach((t, idx) => {
+        // Stamp importedAt so newly imported tests sort to the top (preserving batch order)
+        t.importedAt = nowBase + (validTests.length - idx);
         const existsIdx = state.customTests.findIndex((x) => x.id === t.id);
         if (existsIdx >= 0) {
           state.customTests[existsIdx] = t;
@@ -2757,6 +2887,12 @@
       } else {
         render();
       }
+    });
+
+    main.querySelectorAll('[data-view-answer-key]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        openAnswerKeyModal(btn.dataset.viewAnswerKey);
+      });
     });
 
     main.querySelectorAll('[data-export-test]').forEach((btn) => {
