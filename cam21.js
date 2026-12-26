@@ -74,15 +74,24 @@
       .replace(/[-–—]/g, ' ');
   }
 
+  function extractOptionKey(raw) {
+    const s = String(raw ?? '').trim();
+    const m = s.match(/^([A-Za-z]|(?:i{1,3}|iv|vi{0,3}|ix|x{1,2}))\s*[:.)\u2013\u2014-]\s+.+$/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+
   function answersMatch(userVal, keyVal) {
     const u = normalizeAnswer(userVal);
     if (!u) return false;
+    const uKey = extractOptionKey(userVal);
     // Allow multiple variants separated by "/" or "|"
     const variants = String(keyVal ?? '')
       .split(/\s*[\/|]\s*/)
       .map(normalizeAnswer)
       .filter(Boolean);
-    return variants.includes(u);
+    if (variants.includes(u)) return true;
+    if (uKey && variants.includes(uKey)) return true;
+    return false;
   }
 
   function escapeHtml(str) {

@@ -91,6 +91,51 @@
     return test.sections.filter((s) => s.number === Number(sectionNum));
   }
 
+  // Extract clean option key & display text from { key, text }, "B: Text", "A. Text", or plain "TRUE"
+  function parseOptionItem(opt) {
+    if (opt && typeof opt === 'object') {
+      const k = String(opt.key ?? opt.value ?? '').trim();
+      const t = String(opt.text ?? opt.label ?? '').trim();
+      return {
+        key: k,
+        text: t,
+        isObject: true
+      };
+    }
+    const raw = String(opt ?? '').trim();
+    const m = raw.match(/^([A-Za-z]|(?:i{1,3}|iv|vi{0,3}|ix|x{1,2}))\s*[:.)\u2013\u2014-]\s+(.+)$/i);
+    if (m) {
+      return {
+        key: m[1].trim(),
+        text: m[2].trim(),
+        raw,
+        isObject: false
+      };
+    }
+    return {
+      key: raw,
+      text: '',
+      raw,
+      isObject: false
+    };
+  }
+
+  function extractOptionKeyFromValue(raw) {
+    const s = String(raw ?? '').trim();
+    const m = s.match(/^([A-Za-z]|(?:i{1,3}|iv|vi{0,3}|ix|x{1,2}))\s*[:.)\u2013\u2014-]\s+.+$/i);
+    return m ? m[1].toLowerCase() : null;
+  }
+
+  function parseKeyList(str) {
+    const s = String(str ?? '').trim().toLowerCase();
+    if (!s) return null;
+    // Match comma-separated single letters or roman numerals like "a,d,e" or "a, d, e"
+    if (/^[a-z](?:\s*[,;/]\s*[a-z])+$/.test(s)) {
+      return Array.from(new Set(s.split(/\s*[,;/]\s*/).filter(Boolean))).sort().join(',');
+    }
+    return null;
+  }
+
   function checkAnswerMatch(userRaw, question) {
     const normUser = normalizeAnswer(userRaw);
     if (!normUser) return false;
@@ -101,6 +146,25 @@
     const allAccepted = new Set(accepted.map(normalizeAnswer));
     allAccepted.add(normalizeAnswer(question.answer));
     if (allAccepted.has(normUser)) return true;
+
+    // If user value is a prefixed option string (e.g. "B: Why AI may not..."), compare its leading key ("b")
+    const extractedKey = extractOptionKeyFromValue(userRaw);
+    if (extractedKey && allAccepted.has(extractedKey)) return true;
+
+    // Also handle reversed case where accepted answer is prefixed ("B: ...") and user answered "B"
+    for (const rawAcc of [...accepted, question.answer]) {
+      const accKey = extractOptionKeyFromValue(rawAcc);
+      if (accKey && accKey === normUser) return true;
+    }
+
+    // Order-independent comparison for multi-letter answers (e.g. "A,D,E" vs "E, A, D")
+    const userList = parseKeyList(userRaw);
+    if (userList) {
+      for (const rawAcc of [...accepted, question.answer]) {
+        const accList = parseKeyList(rawAcc);
+        if (accList && accList === userList) return true;
+      }
+    }
 
     // Lenient hyphen/space equivalence for text answers (e.g. "one-month" vs "one month")
     const dehyphen = normUser.replace(/-/g, ' ').replace(/\s+/g, ' ').trim();
@@ -127,12 +191,35 @@
       let secTotal = 0;
       for (const group of sec.groups) {
         const maxWords = group.inputKind === 'text' ? parseMaxWords(group.wordLimit) : null;
+
+        // Detect "in either order" checkbox groups where each Q expects a single distinct letter
+        const singleKeyAnswers = group.questions.map((q) => {
+          const k = normalizeAnswer(q.answer);
+          return /^[a-z]$/.test(k) ? k : null;
+        });
+        const isEitherOrderGroup = group.inputKind === 'checkbox'
+          && group.questions.length > 1
+          && singleKeyAnswers.every(Boolean)
+          && new Set(singleKeyAnswers).size === singleKeyAnswers.length;
+        const remainingPool = isEitherOrderGroup ? new Set(singleKeyAnswers) : null;
+
         for (const q of group.questions) {
           totalCount++;
           secTotal++;
           const rawVal = answersMap && answersMap[q.num] !== undefined ? String(answersMap[q.num]).trim() : '';
           const isSkipped = rawVal === '';
-          const isCorrect = !isSkipped && checkAnswerMatch(rawVal, q);
+          let isCorrect = false;
+          if (!isSkipped) {
+            if (remainingPool) {
+              const userKey = extractOptionKeyFromValue(rawVal) || normalizeAnswer(rawVal);
+              if (remainingPool.has(userKey)) {
+                isCorrect = true;
+                remainingPool.delete(userKey);
+              }
+            } else {
+              isCorrect = checkAnswerMatch(rawVal, q);
+            }
+          }
           const isFlagged = Boolean(flagsMap && flagsMap[q.num]);
           const wordExceeded = Boolean(!isSkipped && maxWords && countWords(rawVal) > maxWords);
 
@@ -369,6 +456,8 @@
       BAND_TABLE,
       getBandScore,
       normalizeAnswer,
+      parseOptionItem,
+      extractOptionKeyFromValue,
       countWords,
       parseMaxWords,
       checkAnswerMatch,
@@ -1474,9 +1563,10 @@
 
       if (group.inputKind === 'select') {
         const opts = (group.options || []).map((opt) => {
-          const key = typeof opt === 'object' ? opt.key : opt;
-          const label = typeof opt === 'object' ? `${opt.key} — ${opt.text}` : opt;
-          return `<option value="${escapeHtml(key)}" ${String(val) === String(key) ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+          const parsed = parseOptionItem(opt);
+          const label = parsed.text ? `${parsed.key} — ${parsed.text}` : parsed.key;
+          const isSelected = String(val) === String(parsed.key) || extractOptionKeyFromValue(val) === String(parsed.key).toLowerCase();
+          return `<option value="${escapeHtml(parsed.key)}" ${isSelected ? 'selected' : ''}>${escapeHtml(label)}</option>`;
         }).join('');
         return `
           <span class="q-inline-wrap" id="q-wrap-${num}">
@@ -1571,9 +1661,10 @@
       let controlHtml = '';
       if (group.inputKind === 'select') {
         const opts = (q.options || group.options || []).map((opt) => {
-          const key = typeof opt === 'object' ? opt.key : opt;
-          const label = typeof opt === 'object' ? `${opt.key} — ${opt.text}` : opt;
-          return `<option value="${escapeHtml(key)}" ${String(val) === String(key) ? 'selected' : ''}>${escapeHtml(label)}</option>`;
+          const parsed = parseOptionItem(opt);
+          const label = parsed.text ? `${parsed.key} — ${parsed.text}` : parsed.key;
+          const isSelected = String(val) === String(parsed.key) || extractOptionKeyFromValue(val) === String(parsed.key).toLowerCase();
+          return `<option value="${escapeHtml(parsed.key)}" ${isSelected ? 'selected' : ''}>${escapeHtml(label)}</option>`;
         }).join('');
         controlHtml = `
           <select class="q-select" data-qnum="${q.num}" aria-label="Question ${q.num}">
@@ -1587,18 +1678,67 @@
         controlHtml = `
           <div class="radio-options ${isInline ? 'inline' : ''}">
             ${opts.map((opt) => {
-              const key = typeof opt === 'object' ? opt.key : opt;
-              const text = typeof opt === 'object' ? `<strong>${escapeHtml(opt.key)}.</strong> ${escapeHtml(opt.text)}` : escapeHtml(opt);
-              const selected = String(val) === String(key);
+              const parsed = parseOptionItem(opt);
+              const text = parsed.text
+                ? `<strong>${escapeHtml(parsed.key)}.</strong> ${escapeHtml(parsed.text)}`
+                : escapeHtml(parsed.key);
+              const selected = String(val) === String(parsed.key)
+                || (extractOptionKeyFromValue(val) !== null && extractOptionKeyFromValue(val) === String(parsed.key).toLowerCase());
               return `
                 <label class="radio-pill ${selected ? 'selected' : ''}">
-                  <input type="radio" name="q-radio-${q.num}" data-qnum="${q.num}" value="${escapeHtml(key)}" ${selected ? 'checked' : ''} />
+                  <input type="radio" name="q-radio-${q.num}" data-qnum="${q.num}" value="${escapeHtml(parsed.key)}" ${selected ? 'checked' : ''} />
                   <span>${text}</span>
                 </label>
               `;
             }).join('')}
           </div>
         `;
+      } else if (group.inputKind === 'checkbox') {
+        const opts = q.options || group.options || [];
+        const isSingleKeyAnswer = /^[a-z]$/i.test(String(q.answer || '').trim());
+        const selectedKeys = new Set(
+          String(val || '')
+            .split(/\s*[,;/]\s*/)
+            .map((x) => (extractOptionKeyFromValue(x) || x.trim().toLowerCase()))
+            .filter(Boolean)
+        );
+        if (isSingleKeyAnswer) {
+          controlHtml = `
+            <div class="radio-options">
+              ${opts.map((opt) => {
+                const parsed = parseOptionItem(opt);
+                const text = parsed.text
+                  ? `<strong>${escapeHtml(parsed.key)}.</strong> ${escapeHtml(parsed.text)}`
+                  : escapeHtml(parsed.key);
+                const selected = selectedKeys.has(String(parsed.key).toLowerCase());
+                return `
+                  <label class="radio-pill ${selected ? 'selected' : ''}">
+                    <input type="radio" name="q-radio-${q.num}" data-qnum="${q.num}" value="${escapeHtml(parsed.key)}" ${selected ? 'checked' : ''} />
+                    <span>${text}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          `;
+        } else {
+          controlHtml = `
+            <div class="radio-options">
+              ${opts.map((opt) => {
+                const parsed = parseOptionItem(opt);
+                const text = parsed.text
+                  ? `<strong>${escapeHtml(parsed.key)}.</strong> ${escapeHtml(parsed.text)}`
+                  : escapeHtml(parsed.key);
+                const selected = selectedKeys.has(String(parsed.key).toLowerCase());
+                return `
+                  <label class="radio-pill ${selected ? 'selected' : ''}">
+                    <input type="checkbox" name="q-check-${q.num}" data-qnum="${q.num}" value="${escapeHtml(parsed.key)}" ${selected ? 'checked' : ''} />
+                    <span>${text}</span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          `;
+        }
       } else {
         controlHtml = `
           <input type="text" class="q-input" data-qnum="${q.num}" value="${escapeHtml(val)}" placeholder="Nhập đáp án..." autocomplete="off" spellcheck="false" aria-label="Question ${q.num}" />
@@ -1930,6 +2070,24 @@
             pill.classList.toggle('selected', Boolean(input && input.checked));
           });
         }
+        refreshQuestionIndicators(num);
+      });
+    });
+
+    document.querySelectorAll('input[type="checkbox"][data-qnum]').forEach((el) => {
+      el.addEventListener('change', () => {
+        const num = Number(el.dataset.qnum);
+        const group = el.closest('.radio-options');
+        const checkedVals = [];
+        if (group) {
+          group.querySelectorAll('input[type="checkbox"][data-qnum]').forEach((inp) => {
+            const pill = inp.closest('.radio-pill');
+            if (pill) pill.classList.toggle('selected', inp.checked);
+            if (inp.checked) checkedVals.push(String(inp.value).trim());
+          });
+        }
+        state.draft.answers[num] = checkedVals.sort().join(',');
+        saveJSON(STORAGE_KEYS.draft, state.draft);
         refreshQuestionIndicators(num);
       });
     });
